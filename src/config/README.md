@@ -53,7 +53,7 @@ user: {
   avatar: '/avatar.jpg',
   menuItems: [
     { icon: 'FileText', label: '技术博客', url: 'https://example.com/' },
-    { icon: 'Info', label: '关于我', url: 'https://example.com/about/' },
+    { icon: 'Info', label: '关于站长', url: 'https://example.com/about/' },
   ],
 },
 ```

@@ -204,7 +204,11 @@ export const Calendar = () => {
             节假日加载失败，显示基础日历
           </p>
         ) : (
-          <div className="calendar-legend" role="group" aria-label="日历标记说明">
+          <div
+            className="calendar-legend"
+            role="group"
+            aria-label="日历标记说明"
+          >
             <span className="calendar-legend-item">
               <span
                 className="calendar-legend-dot calendar-legend-dot--solar"

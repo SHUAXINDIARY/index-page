@@ -183,7 +183,7 @@ export const contentConfig: ContentConfig = {
       // },
       {
         icon: 'Info',
-        label: '关于我',
+        label: '关于站长',
         url: 'https://blog.shuaxindiary.cn/about/',
       },
       {
