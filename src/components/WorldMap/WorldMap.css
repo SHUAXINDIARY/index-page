@@ -87,36 +87,56 @@
   background: var(--color-primary-alpha-005);
 }
 
+.world-map-legend-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.world-map-legend-item.inactive .world-map-legend-icon {
+  --legend-icon-tone: var(--color-secondary);
+  opacity: 0.65;
+}
+
 .world-map-legend-item.inactive .world-map-legend-label {
+  color: var(--color-secondary);
   text-decoration: line-through;
 }
 
-.world-map-legend-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: var(--radius-full);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--color-primary) 20%, transparent);
+.world-map-legend-icon {
+  --legend-icon-tone: var(--world-map-marker-travel-icon);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  color: var(--legend-icon-tone);
+  border: 1px solid color-mix(in srgb, var(--legend-icon-tone) 26%, transparent);
+  border-radius: 7px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--legend-icon-tone) 8%, var(--color-card-solid)),
+    color-mix(in srgb, var(--legend-icon-tone) 19%, var(--color-card-solid))
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--world-map-marker-rim) 28%, transparent);
   flex-shrink: 0;
 }
 
-.world-map-legend-dot--travel {
-  background-color: var(--world-map-marker-travel-fill);
-  border: 2px solid var(--world-map-marker-travel-stroke);
+.world-map-legend-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 
-.world-map-legend-dot--residence {
-  background-color: var(--world-map-marker-residence-fill);
-  border: 2px solid var(--world-map-marker-residence-stroke);
+.world-map-legend-icon[data-marker-type='residence'] {
+  --legend-icon-tone: var(--world-map-marker-residence-icon);
 }
 
-.world-map-legend-dot--wish {
-  background-color: var(--world-map-marker-wish-fill);
-  border: 2px solid var(--world-map-marker-wish-stroke);
+.world-map-legend-icon[data-marker-type='airport'] {
+  --legend-icon-tone: var(--world-map-marker-airport-icon);
 }
 
-.world-map-legend-dot--airport {
-  background-color: var(--world-map-marker-airport-fill);
-  border: 2px solid var(--world-map-marker-airport-stroke);
+.world-map-legend-icon[data-marker-type='wish'] {
+  --legend-icon-tone: var(--world-map-marker-wish-icon);
 }
 
 .world-map-legend-label {

@@ -1,4 +1,6 @@
 import type { CanvasWorldMapMarker, MapMarkerType, WorldMapRoute } from './canvasTypes';
+import { MAP_MARKER_GLYPHS, MAP_MARKER_GLYPH_SIZE } from './worldMapMarkerGlyphs';
+import { resolveWorldMapCssColor } from './worldMapSvgPalette';
 
 /** 地图内部坐标系宽度，与 map.svg viewBox 一致 */
 export const WORLD_MAP_WIDTH = 1200;
@@ -27,8 +29,14 @@ export const MAX_MAP_SCALE = 5;
 /** 滚轮缩放步进倍率 */
 export const MAP_ZOOM_STEP = 1.18;
 
-/** 标记点在屏幕下的绘制半径 */
-export const MARKER_RADIUS = 5.6;
+/** 标记底座在屏幕上的边长 */
+const MARKER_SIZE_PX = 18;
+
+/** 高亮标记外侧的细环半径 */
+const ACTIVE_MARKER_HALO_RADIUS = 13;
+
+/** SVG 轮廓仅需解析一次，可在拖动和主题切换时重复绘制 */
+const markerPathCache = new Map<string, Path2D>();
 
 /** 指针命中检测半径 */
 export const MARKER_HIT_RADIUS_PX = 14;
@@ -66,26 +74,30 @@ export interface ViewportTransform {
   y: number;
 }
 
+/** 单个类别的标记配色 */
+interface MapMarkerPalette {
+  /** 默认图标颜色 */
+  fill: string;
+  /** 底座细边颜色 */
+  rim: string;
+  /** 高亮时的图标颜色 */
+  activeFill: string;
+  /** 高亮时的底座细边颜色 */
+  activeRim: string;
+}
+
 /** 从 CSS 变量解析的画布配色 */
 export interface MapCanvasPalette {
+  /** 国际航线描边 */
   routeStrokeInternational: string;
+  /** 国内航线描边 */
   routeStrokeDomestic: string;
-  markerTravelFill: string;
-  markerTravelStroke: string;
-  markerTravelFillActive: string;
-  markerTravelStrokeActive: string;
-  markerResidenceFill: string;
-  markerResidenceStroke: string;
-  markerResidenceFillActive: string;
-  markerResidenceStrokeActive: string;
-  markerWishFill: string;
-  markerWishStroke: string;
-  markerWishFillActive: string;
-  markerWishStrokeActive: string;
-  markerAirportFill: string;
-  markerAirportStroke: string;
-  markerAirportFillActive: string;
-  markerAirportStrokeActive: string;
+  /** 标记图标底座背景 */
+  markerSurface: string;
+  /** 标记点轮廓阴影 */
+  markerShadow: string;
+  /** 按类别索引的标记配色 */
+  markers: Record<MapMarkerType, MapMarkerPalette>;
 }
 
 /** 画布尺寸与像素比 */
@@ -262,83 +274,39 @@ export const hitTestMarkerAtScreen = (
  */
 export const readMapCanvasPalette = (container: HTMLElement): MapCanvasPalette => {
   const styles = getComputedStyle(container);
+  const resolvedColors = new Map<string, string>();
 
-  const read = (name: string): string => styles.getPropertyValue(name).trim();
+  const read = (name: string): string => {
+    // 自定义属性可能仍含 color-mix()，先解析为可直接交给 Canvas 的颜色。
+    const value = styles.getPropertyValue(name).trim();
+    const cachedColor = resolvedColors.get(value);
+    if (cachedColor !== undefined) {
+      return cachedColor;
+    }
+
+    const color = resolveWorldMapCssColor(value);
+    resolvedColors.set(value, color);
+    return color;
+  };
+
+  const readMarkerPalette = (type: MapMarkerType): MapMarkerPalette => ({
+    fill: read(`--world-map-marker-${type}-icon`),
+    rim: read(`--world-map-marker-${type}-stroke`),
+    activeFill: read(`--world-map-marker-${type}-fill-active`),
+    activeRim: read(`--world-map-marker-${type}-stroke-active`),
+  });
 
   return {
     routeStrokeInternational: read('--world-map-route-international'),
     routeStrokeDomestic: read('--world-map-route-domestic'),
-    markerTravelFill: read('--world-map-marker-travel-fill'),
-    markerTravelStroke: read('--world-map-marker-travel-stroke'),
-    markerTravelFillActive: read('--world-map-marker-travel-fill-active'),
-    markerTravelStrokeActive: read('--world-map-marker-travel-stroke-active'),
-    markerResidenceFill: read('--world-map-marker-residence-fill'),
-    markerResidenceStroke: read('--world-map-marker-residence-stroke'),
-    markerResidenceFillActive: read('--world-map-marker-residence-fill-active'),
-    markerResidenceStrokeActive: read('--world-map-marker-residence-stroke-active'),
-    markerWishFill: read('--world-map-marker-wish-fill'),
-    markerWishStroke: read('--world-map-marker-wish-stroke'),
-    markerWishFillActive: read('--world-map-marker-wish-fill-active'),
-    markerWishStrokeActive: read('--world-map-marker-wish-stroke-active'),
-    markerAirportFill: read('--world-map-marker-airport-fill'),
-    markerAirportStroke: read('--world-map-marker-airport-stroke'),
-    markerAirportFillActive: read('--world-map-marker-airport-fill-active'),
-    markerAirportStrokeActive: read('--world-map-marker-airport-stroke-active'),
-  };
-};
-
-/**
- * 按标记类型解析绘制配色
- */
-const resolveMarkerPaintStyles = (
-  palette: MapCanvasPalette,
-  type: MapMarkerType,
-  isActive: boolean,
-): { fillStyle: string; strokeStyle: string; lineWidth: number } => {
-  const paletteByType: Record<
-    MapMarkerType,
-    { fill: string; stroke: string; fillActive: string; strokeActive: string; lineWidth: number; lineWidthActive: number }
-  > = {
-    travel: {
-      fill: palette.markerTravelFill,
-      stroke: palette.markerTravelStroke,
-      fillActive: palette.markerTravelFillActive,
-      strokeActive: palette.markerTravelStrokeActive,
-      lineWidth: 2.2,
-      lineWidthActive: 2.6,
+    markerSurface: read('--color-card-solid'),
+    markerShadow: read('--world-map-marker-shadow'),
+    markers: {
+      travel: readMarkerPalette('travel'),
+      residence: readMarkerPalette('residence'),
+      wish: readMarkerPalette('wish'),
+      airport: readMarkerPalette('airport'),
     },
-    residence: {
-      fill: palette.markerResidenceFill,
-      stroke: palette.markerResidenceStroke,
-      fillActive: palette.markerResidenceFillActive,
-      strokeActive: palette.markerResidenceStrokeActive,
-      lineWidth: 2,
-      lineWidthActive: 2.6,
-    },
-    wish: {
-      fill: palette.markerWishFill,
-      stroke: palette.markerWishStroke,
-      fillActive: palette.markerWishFillActive,
-      strokeActive: palette.markerWishStrokeActive,
-      lineWidth: 2.2,
-      lineWidthActive: 2.8,
-    },
-    airport: {
-      fill: palette.markerAirportFill,
-      stroke: palette.markerAirportStroke,
-      fillActive: palette.markerAirportFillActive,
-      strokeActive: palette.markerAirportStrokeActive,
-      lineWidth: 2.4,
-      lineWidthActive: 3,
-    },
-  };
-
-  const entry = paletteByType[type];
-
-  return {
-    fillStyle: isActive ? entry.fillActive : entry.fill,
-    strokeStyle: isActive ? entry.strokeActive : entry.stroke,
-    lineWidth: isActive ? entry.lineWidthActive : entry.lineWidth,
   };
 };
 
@@ -423,6 +391,98 @@ export const paintMapBaseLayer = (
 };
 
 /**
+ * 将图例共用的 SVG 路径绘制到画布，保留各层填充与描边
+ */
+const paintMarkerGlyph = (
+  context: CanvasRenderingContext2D,
+  type: MapMarkerType,
+  size: number,
+  color: string,
+): void => {
+  const { paths, rotation } = MAP_MARKER_GLYPHS[type] ?? MAP_MARKER_GLYPHS.travel;
+  const scale = size / MAP_MARKER_GLYPH_SIZE;
+  const center = MAP_MARKER_GLYPH_SIZE / 2;
+
+  context.scale(scale, scale);
+  if (rotation !== undefined) {
+    context.rotate(rotation * Math.PI / 180);
+  }
+  context.translate(-center, -center);
+  context.fillStyle = color;
+  context.strokeStyle = color;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+
+  for (const { d, fillOpacity, strokeWidth } of paths) {
+    let path = markerPathCache.get(d);
+    if (path === undefined) {
+      path = new Path2D(d);
+      markerPathCache.set(d, path);
+    }
+
+    context.globalAlpha = fillOpacity ?? 1;
+    if (strokeWidth === undefined) {
+      context.fill(path);
+    } else {
+      context.lineWidth = strokeWidth;
+      context.stroke(path);
+    }
+  }
+};
+
+/**
+ * 绘制带图标的标记底座，激活时增加定位环
+ */
+const paintMapMarker = (
+  context: CanvasRenderingContext2D,
+  position: MarkerPosition,
+  type: MapMarkerType,
+  palette: MapMarkerPalette,
+  surface: string,
+  shadow: string,
+  isActive: boolean,
+): void => {
+  const rim = isActive ? palette.activeRim : palette.rim;
+  const fill = isActive ? palette.activeFill : palette.fill;
+  const size = isActive ? MARKER_SIZE_PX + 2 : MARKER_SIZE_PX;
+  const halfSize = size / 2;
+
+  context.save();
+  context.translate(position.left, position.top);
+
+  if (isActive) {
+    context.beginPath();
+    context.arc(0, 0, ACTIVE_MARKER_HALO_RADIUS, 0, Math.PI * 2);
+    context.fillStyle = palette.fill;
+    context.globalAlpha = 0.2;
+    context.fill();
+    context.strokeStyle = palette.fill;
+    context.lineWidth = 1;
+    context.globalAlpha = 0.8;
+    context.stroke();
+    context.globalAlpha = 1;
+  }
+
+  context.beginPath();
+  context.roundRect(-halfSize, -halfSize, size, size, 5);
+  context.fillStyle = surface;
+  context.fill();
+  context.fillStyle = fill;
+  context.globalAlpha = 0.12;
+  context.fill();
+  context.globalAlpha = 1;
+  context.strokeStyle = shadow;
+  context.lineWidth = 1.5;
+  context.stroke();
+  context.strokeStyle = rim;
+  context.lineWidth = 0.6;
+  context.stroke();
+
+  paintMarkerGlyph(context, type, size - 3, fill);
+  context.restore();
+};
+
+/**
  * 在屏幕坐标下绘制标记点
  */
 export const paintMapMarkers = (
@@ -434,7 +494,7 @@ export const paintMapMarkers = (
   cssHeight: number,
   viewportTransform: ViewportTransform,
 ): void => {
-  markers.forEach((marker): void => {
+  const paint = (marker: CanvasWorldMapMarker, isActive: boolean): void => {
     const markerPosition = projectMapCoordinate(marker.coordinate);
     const screenPosition = mapCoordinateToScreen(
       markerPosition.left,
@@ -443,18 +503,30 @@ export const paintMapMarkers = (
       cssWidth,
       cssHeight,
     );
-    const isActive = marker.id === activeMarkerId;
-    const radius = isActive ? MARKER_RADIUS * 1.12 : MARKER_RADIUS;
-    const markerPaint = resolveMarkerPaintStyles(palette, marker.type, isActive);
+    paintMapMarker(
+      context,
+      screenPosition,
+      marker.type,
+      palette.markers[marker.type],
+      palette.markerSurface,
+      palette.markerShadow,
+      isActive,
+    );
+  };
 
-    context.beginPath();
-    context.arc(screenPosition.left, screenPosition.top, radius, 0, Math.PI * 2);
-    context.fillStyle = markerPaint.fillStyle;
-    context.fill();
-    context.strokeStyle = markerPaint.strokeStyle;
-    context.lineWidth = markerPaint.lineWidth;
-    context.stroke();
-  });
+  let activeMarker: CanvasWorldMapMarker | undefined;
+  for (const marker of markers) {
+    if (marker.id === activeMarkerId) {
+      activeMarker = marker;
+    } else {
+      paint(marker, false);
+    }
+  }
+
+  // 高亮点最后绘制，避免在相邻地点密集时被后续标记盖住。
+  if (activeMarker !== undefined) {
+    paint(activeMarker, true);
+  }
 };
 
 /**

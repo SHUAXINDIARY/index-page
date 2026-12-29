@@ -72,9 +72,9 @@ const WORLD_MAP_SVG_TOKEN_NAMES = {
 let colorProbeElement: HTMLSpanElement | null = null;
 
 /**
- * 解析 CSS 变量为浏览器计算后的颜色（rgb / rgba）
+ * 将主题变量或颜色表达式转成浏览器计算后的颜色，供 SVG 和 Canvas 使用
  */
-const readResolvedCssColor = (tokenName: string): string => {
+export const resolveWorldMapCssColor = (value: string): string => {
   if (typeof document === 'undefined') {
     return 'transparent';
   }
@@ -85,12 +85,17 @@ const readResolvedCssColor = (tokenName: string): string => {
     colorProbeElement.style.position = 'absolute';
     colorProbeElement.style.visibility = 'hidden';
     colorProbeElement.style.pointerEvents = 'none';
+    colorProbeElement.style.backgroundColor = 'var(--world-map-color-probe)';
     document.documentElement.appendChild(colorProbeElement);
   }
 
-  colorProbeElement.style.backgroundColor = `var(${tokenName})`;
+  colorProbeElement.style.setProperty('--world-map-color-probe', value);
   return getComputedStyle(colorProbeElement).backgroundColor;
 };
+
+/** 读取根节点上 SVG 底图的主题颜色 */
+const readResolvedCssColor = (tokenName: string): string =>
+  resolveWorldMapCssColor(`var(${tokenName})`);
 
 /**
  * 解析数值型 CSS 变量

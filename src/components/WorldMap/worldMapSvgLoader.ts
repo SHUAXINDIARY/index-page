@@ -11,6 +11,9 @@ export interface LoadThemedWorldMapImageOptions {
   signal?: AbortSignal;
 }
 
+/** 只缓存已下载的 SVG 源码，各次主题渲染有独立的取消信号 */
+const svgSourceCache = new Map<string, string>();
+
 /**
  * 拉取 SVG 源文件并注入当前主题配色，再解码为 Canvas 可用位图
  */
@@ -19,13 +22,19 @@ export const loadThemedWorldMapImage = async ({
   mode,
   signal,
 }: LoadThemedWorldMapImageOptions): Promise<HTMLImageElement> => {
-  const response = await fetch(svgAssetUrl, { signal });
+  let svgSource = svgSourceCache.get(svgAssetUrl);
+  if (svgSource === undefined) {
+    const response = await fetch(svgAssetUrl, { signal });
 
-  if (!response.ok) {
-    throw new Error('世界地图 SVG 资源加载失败');
+    if (!response.ok) {
+      throw new Error('世界地图 SVG 资源加载失败');
+    }
+
+    svgSource = await response.text();
+    svgSourceCache.set(svgAssetUrl, svgSource);
   }
 
-  const svgSource = await response.text();
+  signal?.throwIfAborted();
   const palette = readWorldMapSvgPalette();
   const themedSvg = injectWorldMapSvgTheme(svgSource, palette, mode);
   const blob = new Blob([themedSvg], { type: 'image/svg+xml;charset=utf-8' });

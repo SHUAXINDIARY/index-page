@@ -158,8 +158,14 @@
     var(--color-secondary) 45%,
     transparent
   );
+  --world-map-marker-rim: color-mix(
+    in srgb,
+    var(--color-card-solid) 24%,
+    var(--color-text-on-dark)
+  );
+  --world-map-marker-shadow: color-mix(in srgb, var(--color-overlay) 42%, transparent);
   --world-map-marker-travel-fill: var(--color-accent);
-  --world-map-marker-travel-stroke: var(--color-card-solid);
+  --world-map-marker-travel-stroke: var(--world-map-marker-rim);
   --world-map-marker-travel-fill-active: color-mix(
     in srgb,
     var(--color-accent) 88%,
@@ -171,7 +177,7 @@
     var(--color-accent) 42%,
     var(--color-secondary) 58%
   );
-  --world-map-marker-residence-stroke: var(--color-card-solid);
+  --world-map-marker-residence-stroke: var(--world-map-marker-rim);
   --world-map-marker-residence-fill-active: color-mix(
     in srgb,
     var(--color-accent) 55%,
@@ -183,7 +189,7 @@
     var(--color-accent) 68%,
     var(--color-primary) 32%
   );
-  --world-map-marker-wish-stroke: var(--color-card-solid);
+  --world-map-marker-wish-stroke: var(--world-map-marker-rim);
   --world-map-marker-wish-fill-active: color-mix(
     in srgb,
     var(--color-accent) 78%,
@@ -195,13 +201,33 @@
     var(--color-accent) 28%,
     var(--color-primary) 72%
   );
-  --world-map-marker-airport-stroke: var(--color-primary);
+  --world-map-marker-airport-stroke: var(--world-map-marker-rim);
   --world-map-marker-airport-fill-active: color-mix(
     in srgb,
     var(--color-accent) 38%,
     var(--color-primary) 62%
   );
-  --world-map-marker-airport-stroke-active: var(--color-bg);
+  --world-map-marker-airport-stroke-active: var(--color-text-on-dark);
+  --world-map-marker-travel-icon: color-mix(
+    in srgb,
+    var(--world-map-marker-travel-fill) 80%,
+    var(--color-primary)
+  );
+  --world-map-marker-residence-icon: color-mix(
+    in srgb,
+    var(--world-map-marker-residence-fill) 80%,
+    var(--color-primary)
+  );
+  --world-map-marker-wish-icon: color-mix(
+    in srgb,
+    var(--world-map-marker-wish-fill) 80%,
+    var(--color-primary)
+  );
+  --world-map-marker-airport-icon: color-mix(
+    in srgb,
+    var(--world-map-marker-airport-fill) 80%,
+    var(--color-primary)
+  );
 
   /* 世界地图 SVG 底图（品牌色派生，运行时注入 map-light.svg） */
   --world-map-svg-ocean-top: color-mix(
@@ -375,22 +401,6 @@
   --color-recommend-name: #e8e0e0;
   --color-recommend-desc: #9ca3af;
 
-  /* 暗色下标记描边略提亮，其余地图 token 随 :root 派生自动适配 */
-  --world-map-marker-travel-stroke: color-mix(
-    in srgb,
-    var(--color-card-solid) 92%,
-    transparent
-  );
-  --world-map-marker-residence-stroke: color-mix(
-    in srgb,
-    var(--color-card-solid) 90%,
-    transparent
-  );
-  --world-map-marker-wish-stroke: color-mix(
-    in srgb,
-    var(--color-card-solid) 90%,
-    transparent
-  );
   --world-map-tooltip-shadow: 0 0.85rem 1.8rem
     color-mix(in srgb, var(--color-shadow-outer) 85%, transparent);
 

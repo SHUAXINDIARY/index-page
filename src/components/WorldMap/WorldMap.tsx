@@ -6,14 +6,15 @@ import { useTheme } from '../../hooks/themeContext';
 import { Card } from '../Card';
 import { X, Maximize2 } from 'lucide-react';
 import { AnnotatedWorldMap } from './AnnotatedWorldMap';
+import { WorldMapLegendIcon } from './WorldMapLegendIcon';
 import type { ViewportTransform } from './canvasMap';
+import type { MapMarkerType } from './canvasTypes';
 import { MIN_MAP_SCALE } from './canvasMap';
 import { toCanvasMarkers, toCanvasRoutes } from './mapMarkers';
 import {
   FULLSCREEN_QUERY_KEY,
   FULLSCREEN_QUERY_VALUE,
   DEFAULT_MAP_ARIA_LABEL,
-  MARKER_LEGEND_TOKEN_CLASS,
 } from './constant';
 import type { WorldMapProps } from './types';
 import './WorldMap.css';
@@ -24,18 +25,17 @@ const closeButtonIcon = <X size={24} />;
 /** 地图图例切换项的显示数据和回调 */
 interface LegendItemProps {
   /** 标记类型 */
-  type: string;
+  type: MapMarkerType;
   /** 显示名称 */
   label: string;
   /** 当前类型是否显示 */
   isVisible: boolean;
   /** 切换指定类型可见性 */
-  onClick: (type: string) => void;
+  onClick: (type: MapMarkerType) => void;
 }
 
 const LegendItem = memo(function LegendItem({ type, label, isVisible, onClick }: LegendItemProps) {
   const handleClick = useCallback(() => onClick(type), [onClick, type]);
-  const dotClassName = MARKER_LEGEND_TOKEN_CLASS[type] ?? 'world-map-legend-dot--travel';
 
   return (
     <button
@@ -44,19 +44,14 @@ const LegendItem = memo(function LegendItem({ type, label, isVisible, onClick }:
       className={`world-map-legend-item ${isVisible ? 'active' : 'inactive'}`}
       onClick={handleClick}
     >
-      <span
-        className={`world-map-legend-dot ${dotClassName}`}
-        style={{ opacity: isVisible ? 1 : 0.3 }}
-      />
-      <span className="world-map-legend-label" style={{ opacity: isVisible ? 1 : 0.5 }}>
-        {label}
-      </span>
+      <WorldMapLegendIcon type={type} />
+      <span className="world-map-legend-label">{label}</span>
     </button>
   );
 });
 
 export const WorldMap = memo(function WorldMap({ config }: WorldMapProps) {
-  const { resolvedMode, color: themeColor } = useTheme();
+  const { resolvedMode, color: themeColor, customColors } = useTheme();
 
   const [isFullscreen, setIsFullscreen] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -160,6 +155,7 @@ export const WorldMap = memo(function WorldMap({ config }: WorldMapProps) {
     ariaLabel,
     themeMode: resolvedMode,
     themeColor,
+    customThemeColors: themeColor === 'custom' ? customColors[resolvedMode] : undefined,
     viewportTransform,
     onViewportTransformChange: setViewportTransform,
   };
@@ -168,7 +164,7 @@ export const WorldMap = memo(function WorldMap({ config }: WorldMapProps) {
     <>
       <Card className="world-map-card">
         <div className="world-map-container" onDoubleClick={handleOpenFullscreen}>
-          <AnnotatedWorldMap key={resolvedMode} {...mapCommonProps} />
+          <AnnotatedWorldMap {...mapCommonProps} />
         </div>
         <button
           className="world-map-fullscreen-button"
@@ -227,7 +223,6 @@ export const WorldMap = memo(function WorldMap({ config }: WorldMapProps) {
                 transition={{ duration: 0.3, ease: 'easeOut' }}
               >
                 <AnnotatedWorldMap
-                  key={`fullscreen-${resolvedMode}`}
                   {...mapCommonProps}
                   className="annotated-world-map--fullscreen"
                 />

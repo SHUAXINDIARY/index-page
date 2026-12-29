@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactElement } from 'react';
+import type { CustomThemeColors, ThemeColor } from '../../hooks/themeContext';
 import worldMapBaseSvgUrl from './assets/map-light.svg';
 import { loadThemedWorldMapImage } from './worldMapSvgLoader';
 import { LoadingIndicator } from '../LoadingIndicator/LoadingIndicator';
@@ -21,19 +22,30 @@ import {
   readMapCanvasPalette,
 } from './canvasMap';
 import type { MapCanvasPalette, MapCanvasRenderMetrics, ViewportTransform } from './canvasMap';
-import type { AnnotatedWorldMapProps, CanvasWorldMapMarker } from './canvasTypes';
+import type { AnnotatedWorldMapProps, WorldMapRoute } from './canvasTypes';
 import './AnnotatedWorldMap.css';
 
 /** 底图下载与解码的最长等待时间（毫秒） */
 const MAP_IMAGE_LOAD_TIMEOUT_MS = 30_000;
 
+/** 短暂的主题切换无需显示渲染提示 */
+const MAP_RENDER_INDICATOR_DELAY_MS = 180;
+
+/** 无航线时共用同一数组，便于判断底图缓存是否仍可复用 */
+const EMPTY_ROUTES: WorldMapRoute[] = [];
+
 /** 底图离屏缓存失效判断键 */
 interface MapLayerCacheKey {
+  /** 当前缓存使用的底图 */
+  image: HTMLImageElement;
+  /** 视口宽度 */
   cssWidth: number;
+  /** 视口高度 */
   cssHeight: number;
+  /** 地图缩放倍数 */
   scale: number;
-  domesticRouteCount: number;
-  internationalRouteCount: number;
+  /** 绘制到缓存中的航线数据 */
+  routes: WorldMapRoute[];
 }
 
 /** 拖拽指针状态 */
@@ -45,51 +57,32 @@ interface MapDragState {
   startViewportY: number;
 }
 
-import type { ThemeColor } from '../../hooks/themeContext';
-
 /** 扩展 Props：支持受控视口与主题 */
 export interface AnnotatedWorldMapCanvasProps extends AnnotatedWorldMapProps {
   /** 当前生效的主题模式，用于切换底图 SVG */
   themeMode: 'light' | 'dark';
   /** 当前主题配色，用于在切换时刷新 Canvas 调色板 */
   themeColor: ThemeColor;
+  /** 当前明暗模式下生效的自定义配色 */
+  customThemeColors?: CustomThemeColors;
   /** 受控视口状态 */
   viewportTransform?: ViewportTransform;
   /** 视口变化回调 */
   onViewportTransformChange?: (next: ViewportTransform) => void;
 }
 
-/**
- * 统计各范围航迹数量
- */
-const countRoutesByScope = (
-  routes: AnnotatedWorldMapProps['routes'],
-): { domesticRouteCount: number; internationalRouteCount: number } => {
-  let domesticRouteCount = 0;
-  let internationalRouteCount = 0;
-
-  routes?.forEach((route): void => {
-    if (route.scope === 'domestic') {
-      domesticRouteCount += 1;
-      return;
-    }
-    internationalRouteCount += 1;
-  });
-
-  return { domesticRouteCount, internationalRouteCount };
-};
-
 export const AnnotatedWorldMap = ({
   markers,
-  routes = [],
+  routes = EMPTY_ROUTES,
   ariaLabel,
   className,
   themeMode,
   themeColor,
+  customThemeColors,
   viewportTransform: controlledViewport,
   onViewportTransformChange,
 }: AnnotatedWorldMapCanvasProps): ReactElement => {
-  const [hoveredMarker, setHoveredMarker] = useState<CanvasWorldMapMarker | null>(null);
+  const [hoveredMarkerId, setHoveredMarkerId] = useState<string | null>(null);
   const [focusedMarkerIndex, setFocusedMarkerIndex] = useState<number | null>(null);
   const [internalViewport, setInternalViewport] = useState<ViewportTransform>({
     scale: MIN_MAP_SCALE,
@@ -101,15 +94,17 @@ export const AnnotatedWorldMap = ({
     width: 0,
     height: 0,
   });
-  const [isWorldMapImageReady, setIsWorldMapImageReady] = useState(false);
+  const [worldMapImage, setWorldMapImage] = useState<HTMLImageElement | null>(null);
   const [hasMapLoadError, setHasMapLoadError] = useState(false);
+  const [showThemeRenderIndicator, setShowThemeRenderIndicator] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const isWorldMapImageReady = worldMapImage !== null;
   const isMapLoading = !isWorldMapImageReady && !hasMapLoadError;
+  const isRenderingTheme = isWorldMapImageReady && showThemeRenderIndicator && !hasMapLoadError;
 
   const dragStateRef = useRef<MapDragState | null>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapCanvasRef = useRef<HTMLCanvasElement>(null);
-  const worldMapImageRef = useRef<HTMLImageElement | null>(null);
   const viewportTransformRef = useRef<ViewportTransform>(internalViewport);
   const redrawMapCanvasRef = useRef<() => void>(() => undefined);
   const pendingRedrawFrameRef = useRef<number | null>(null);
@@ -118,17 +113,15 @@ export const AnnotatedWorldMap = ({
   const mapCanvasMetricsRef = useRef<MapCanvasRenderMetrics | null>(null);
   const mapCanvasPaletteRef = useRef<MapCanvasPalette | null>(null);
   const isMapPanInteractingRef = useRef(false);
-  /** 指针是否在 tooltip 上，避免移向「查看照片」时 hover 被清掉 */
-  const isPointerOverTooltipRef = useRef(false);
-
   const viewportTransform = controlledViewport ?? internalViewport;
-  const { domesticRouteCount, internationalRouteCount } = countRoutesByScope(routes);
   const isMapZoomed = viewportTransform.scale > MIN_MAP_SCALE;
+  const hoveredMarker = hoveredMarkerId === null
+    ? null
+    : markers.find((marker) => marker.id === hoveredMarkerId);
   const focusedMarker = focusedMarkerIndex === null ? null : (markers[focusedMarkerIndex] ?? null);
-  const tooltipMarker = hoveredMarker ?? focusedMarker;
-  const activeMarker = tooltipMarker;
+  const activeMarker = hoveredMarker ?? focusedMarker;
   const tooltipMarkerPosition =
-    tooltipMarker === null ? null : projectMapCoordinate(tooltipMarker.coordinate);
+    activeMarker === null ? null : projectMapCoordinate(activeMarker.coordinate);
   const tooltipScreenPosition =
     tooltipMarkerPosition === null || containerSize.width === 0
       ? null
@@ -146,7 +139,7 @@ export const AnnotatedWorldMap = ({
           left: `${tooltipScreenPosition.left}px`,
           top: `${tooltipScreenPosition.top}px`,
         };
-  const focusedMarkerId = focusedMarker?.id ?? null;
+  const activeMarkerId = activeMarker?.id ?? null;
   const mapClassName = [
     'annotated-world-map',
     className,
@@ -160,14 +153,6 @@ export const AnnotatedWorldMap = ({
   useEffect((): void => {
     viewportTransformRef.current = viewportTransform;
   }, [viewportTransform]);
-
-  /** 主题变化时丢弃缓存调色板与离屏图层，重新从 CSS 变量读取 */
-  useEffect((): void => {
-    mapCanvasPaletteRef.current = null;
-    mapLayerCacheRef.current = null;
-    mapLayerCacheKeyRef.current = null;
-    redrawMapCanvasRef.current();
-  }, [themeMode, themeColor]);
 
   /** 更新视口（受控 / 非受控） */
   const updateViewport = useCallback(
@@ -183,20 +168,16 @@ export const AnnotatedWorldMap = ({
     [onViewportTransformChange],
   );
 
-  useEffect((): (() => void) | undefined => {
-    let isCancelled = false;
+  useEffect((): (() => void) => {
     const controller = new AbortController();
-    // 慢网或资源无响应时结束等待，保留卡片内重试入口。
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      MAP_IMAGE_LOAD_TIMEOUT_MS,
-    );
-
-    worldMapImageRef.current = null;
-    mapLayerCacheRef.current = null;
-    mapLayerCacheKeyRef.current = null;
-    setIsWorldMapImageReady(false);
+    let isCancelled = false;
+    let timeout: number | undefined;
     setHasMapLoadError(false);
+    setShowThemeRenderIndicator(false);
+
+    const indicatorTimer = window.setTimeout(() => {
+      setShowThemeRenderIndicator(true);
+    }, MAP_RENDER_INDICATOR_DELAY_MS);
 
     const loadImage = async (): Promise<void> => {
       try {
@@ -210,28 +191,40 @@ export const AnnotatedWorldMap = ({
           return;
         }
 
-        worldMapImageRef.current = image;
-        setIsWorldMapImageReady(true);
-        redrawMapCanvasRef.current();
+        setWorldMapImage(image);
       } catch {
         if (!isCancelled) {
-          worldMapImageRef.current = null;
-          setIsWorldMapImageReady(false);
           setHasMapLoadError(true);
         }
       } finally {
         window.clearTimeout(timeout);
+        window.clearTimeout(indicatorTimer);
+        if (!isCancelled) {
+          setShowThemeRenderIndicator(false);
+        }
       }
     };
 
-    void loadImage();
+    // 等站点主题写入根节点后，先用新配色重绘标记，再异步替换底图。
+    const frame = window.requestAnimationFrame(() => {
+      mapCanvasPaletteRef.current = null;
+      mapLayerCacheRef.current = null;
+      mapLayerCacheKeyRef.current = null;
+      redrawMapCanvasRef.current();
+
+      // 慢网或资源无响应时结束等待，保留重试入口。
+      timeout = window.setTimeout(() => controller.abort(), MAP_IMAGE_LOAD_TIMEOUT_MS);
+      void loadImage();
+    });
 
     return (): void => {
       isCancelled = true;
+      window.cancelAnimationFrame(frame);
       controller.abort();
       window.clearTimeout(timeout);
+      window.clearTimeout(indicatorTimer);
     };
-  }, [themeMode, themeColor, loadAttempt]);
+  }, [themeMode, themeColor, customThemeColors, loadAttempt]);
 
   useEffect((): (() => void) | undefined => {
     const container = mapContainerRef.current;
@@ -264,23 +257,21 @@ export const AnnotatedWorldMap = ({
     }
 
     return (
+      cacheKey.image === worldMapImage &&
       cacheKey.cssWidth === containerSize.width &&
       cacheKey.cssHeight === containerSize.height &&
       cacheKey.scale === viewportTransformRef.current.scale &&
-      cacheKey.domesticRouteCount === domesticRouteCount &&
-      cacheKey.internationalRouteCount === internationalRouteCount
+      cacheKey.routes === routes
     );
-  }, [containerSize.height, containerSize.width, domesticRouteCount, internationalRouteCount]);
+  }, [containerSize.height, containerSize.width, routes, worldMapImage]);
 
   const ensureMapLayerCache = useCallback((): void => {
     const container = mapContainerRef.current;
-    const worldMapImage = worldMapImageRef.current;
     const viewportScale = viewportTransformRef.current.scale;
 
     if (
       container === null ||
       worldMapImage === null ||
-      !isWorldMapImageReady ||
       viewportScale <= MIN_MAP_SCALE ||
       containerSize.width <= 0 ||
       containerSize.height <= 0 ||
@@ -300,20 +291,18 @@ export const AnnotatedWorldMap = ({
       viewportScale,
     );
     mapLayerCacheKeyRef.current = {
+      image: worldMapImage,
       cssWidth: containerSize.width,
       cssHeight: containerSize.height,
       scale: viewportScale,
-      domesticRouteCount,
-      internationalRouteCount,
+      routes,
     };
   }, [
     containerSize.height,
     containerSize.width,
-    domesticRouteCount,
-    internationalRouteCount,
     isMapLayerCacheFresh,
-    isWorldMapImageReady,
     routes,
+    worldMapImage,
   ]);
 
   const applyMapCanvasMetrics = (
@@ -345,12 +334,10 @@ export const AnnotatedWorldMap = ({
   const redrawMapCanvas = useCallback((): void => {
     const canvas = mapCanvasRef.current;
     const container = mapContainerRef.current;
-    const worldMapImage = worldMapImageRef.current;
 
     if (
       canvas === null ||
       container === null ||
-      !isWorldMapImageReady ||
       worldMapImage === null ||
       containerSize.width <= 0 ||
       containerSize.height <= 0
@@ -375,7 +362,7 @@ export const AnnotatedWorldMap = ({
     const context = canvas.getContext('2d');
 
     if (context === null) {
-      setIsWorldMapImageReady(false);
+      setWorldMapImage(null);
       setHasMapLoadError(true);
       return;
     }
@@ -399,7 +386,7 @@ export const AnnotatedWorldMap = ({
         context,
         markers,
         palette,
-        focusedMarkerId,
+        activeMarkerId,
         metrics.cssWidth,
         metrics.cssHeight,
         viewport,
@@ -413,43 +400,27 @@ export const AnnotatedWorldMap = ({
       markers,
       routes,
       palette,
-      focusedMarkerId,
+      activeMarkerId,
       metrics.cssWidth,
       metrics.cssHeight,
       viewport,
     );
 
     if (viewport.scale > MIN_MAP_SCALE) {
-      mapLayerCacheRef.current = buildMapLayerCache(
-        worldMapImage,
-        routes,
-        palette,
-        metrics.cssWidth,
-        metrics.cssHeight,
-        viewport.scale,
-      );
-      mapLayerCacheKeyRef.current = {
-        cssWidth: metrics.cssWidth,
-        cssHeight: metrics.cssHeight,
-        scale: viewport.scale,
-        domesticRouteCount,
-        internationalRouteCount,
-      };
-      return;
+      ensureMapLayerCache();
+    } else {
+      mapLayerCacheRef.current = null;
+      mapLayerCacheKeyRef.current = null;
     }
-
-    mapLayerCacheRef.current = null;
-    mapLayerCacheKeyRef.current = null;
   }, [
+    activeMarkerId,
     containerSize.height,
     containerSize.width,
-    domesticRouteCount,
-    focusedMarkerId,
-    internationalRouteCount,
+    ensureMapLayerCache,
     isMapLayerCacheFresh,
-    isWorldMapImageReady,
     markers,
     routes,
+    worldMapImage,
   ]);
 
   useEffect((): void => {
@@ -478,7 +449,7 @@ export const AnnotatedWorldMap = ({
 
   useEffect((): void => {
     redrawMapCanvas();
-  }, [redrawMapCanvas, viewportTransform, isWorldMapImageReady]);
+  }, [redrawMapCanvas, viewportTransform]);
 
   useEffect((): (() => void) => {
     return (): void => {
@@ -565,7 +536,7 @@ export const AnnotatedWorldMap = ({
     mapCanvasMetricsRef.current = null;
     ensureMapLayerCache();
     setIsDraggingMap(true);
-    setHoveredMarker(null);
+    setHoveredMarkerId(null);
     scheduleMapRedraw();
   };
 
@@ -603,72 +574,40 @@ export const AnnotatedWorldMap = ({
     }
   };
 
-  const updatePointerOverMap = (clientX: number, clientY: number): void => {
-    if (!isWorldMapImageReady) return;
-    const container = mapContainerRef.current;
-
-    if (container === null || containerSize.width === 0) {
-      return;
-    }
-
-    if (isPointerOverTooltipRef.current) {
-      return;
-    }
-
-    const elementAtPointer = document.elementFromPoint(clientX, clientY);
-
-    if (elementAtPointer?.closest('.annotated-world-map__tooltip') !== null) {
-      return;
-    }
-
-    const containerRect = container.getBoundingClientRect();
-    const localX = clientX - containerRect.left;
-    const localY = clientY - containerRect.top;
-    const markerUnderPointer = hitTestMarkerAtScreen(
-      markers,
-      localX,
-      localY,
-      viewportTransformRef.current,
-      containerSize.width,
-      containerSize.height,
-    );
-
-    setHoveredMarker((previousMarker): CanvasWorldMapMarker | null => {
-      const previousMarkerId = previousMarker?.id ?? null;
-      const nextMarkerId = markerUnderPointer?.id ?? null;
-
-      if (previousMarkerId === nextMarkerId) {
-        return previousMarker;
-      }
-
-      return markerUnderPointer;
-    });
-  };
-
-  const handleCanvasPointerMove = (event: PointerEvent): void => {
+  const handleMapPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
     if (dragStateRef.current !== null) {
       dragMap(event);
       return;
     }
 
-    updatePointerOverMap(event.clientX, event.clientY);
-  };
-
-  const handleCanvasPointerLeave = (): void => {
-    if (dragStateRef.current !== null || isPointerOverTooltipRef.current) {
+    if (!isWorldMapImageReady || containerSize.width === 0) {
       return;
     }
 
-    setHoveredMarker(null);
+    // 在浮层及其与标记之间的区域内保留高亮，方便进入照片链接。
+    if (event.target instanceof Element && event.target.closest('.annotated-world-map__tooltip')) {
+      return;
+    }
+
+    const containerRect = event.currentTarget.getBoundingClientRect();
+    const markerUnderPointer = hitTestMarkerAtScreen(
+      markers,
+      event.clientX - containerRect.left,
+      event.clientY - containerRect.top,
+      viewportTransformRef.current,
+      containerSize.width,
+      containerSize.height,
+    );
+
+    setHoveredMarkerId(markerUnderPointer?.id ?? null);
   };
 
-  const handleTooltipPointerEnter = (): void => {
-    isPointerOverTooltipRef.current = true;
-  };
+  const handleMapPointerLeave = (): void => {
+    if (dragStateRef.current !== null) {
+      return;
+    }
 
-  const handleTooltipPointerLeave = (event: PointerEvent): void => {
-    isPointerOverTooltipRef.current = false;
-    updatePointerOverMap(event.clientX, event.clientY);
+    setHoveredMarkerId(null);
   };
 
   const handleCanvasKeyDown = (event: KeyboardEvent): void => {
@@ -704,7 +643,7 @@ export const AnnotatedWorldMap = ({
       setFocusedMarkerIndex((currentIndex): number => {
         return currentIndex === null ? 0 : (currentIndex + 1) % markers.length;
       });
-      setHoveredMarker(null);
+      setHoveredMarkerId(null);
       return;
     }
 
@@ -715,7 +654,7 @@ export const AnnotatedWorldMap = ({
           ? markers.length - 1
           : (currentIndex - 1 + markers.length) % markers.length;
       });
-      setHoveredMarker(null);
+      setHoveredMarkerId(null);
     }
   };
 
@@ -728,16 +667,16 @@ export const AnnotatedWorldMap = ({
     <div
       ref={mapContainerRef}
       className={mapClassName}
-      aria-busy={isMapLoading}
+      aria-busy={isMapLoading || isRenderingTheme}
       onPointerDown={startMapDrag}
-      onPointerMove={handleCanvasPointerMove}
+      onPointerMove={handleMapPointerMove}
       onPointerUp={stopMapDrag}
       onPointerCancel={stopMapDrag}
-      onPointerLeave={handleCanvasPointerLeave}
+      onPointerLeave={handleMapPointerLeave}
       onBlur={(event) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           setFocusedMarkerIndex(null);
-          setHoveredMarker(null);
+          setHoveredMarkerId(null);
         }
       }}
     >
@@ -751,11 +690,17 @@ export const AnnotatedWorldMap = ({
         tabIndex={isWorldMapImageReady ? 0 : -1}
         onKeyDown={handleCanvasKeyDown}
       />
-      {!isWorldMapImageReady ? (
-        <div className="annotated-world-map__feedback">
+      {!isWorldMapImageReady || hasMapLoadError || isRenderingTheme ? (
+        <div
+          className={isWorldMapImageReady
+            ? 'annotated-world-map__theme-feedback'
+            : 'annotated-world-map__feedback'}
+        >
           {hasMapLoadError ? (
             <div className="annotated-world-map__error">
-              <span role="status">地图加载失败</span>
+              <span role="status">
+                {isWorldMapImageReady ? '地图主题渲染失败' : '地图加载失败'}
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -763,32 +708,27 @@ export const AnnotatedWorldMap = ({
                   setLoadAttempt((attempt) => attempt + 1);
                 }}
               >
-                重新加载
+                {isWorldMapImageReady ? '重试' : '重新加载'}
               </button>
             </div>
           ) : (
-            <LoadingIndicator label="正在加载地图…" />
+            <LoadingIndicator label={isWorldMapImageReady ? '渲染中…' : '正在加载地图…'} />
           )}
         </div>
       ) : null}
-      {isWorldMapImageReady && tooltipMarker && markerTooltipStyle ? (
-        <div
-          className="annotated-world-map__tooltip"
-          style={markerTooltipStyle}
-          onPointerEnter={handleTooltipPointerEnter}
-          onPointerLeave={handleTooltipPointerLeave}
-        >
-          <strong className="annotated-world-map__tooltip-title">{tooltipMarker.name}</strong>
-          {tooltipMarker.description ? (
-            <p className="annotated-world-map__tooltip-desc">{tooltipMarker.description}</p>
+      {isWorldMapImageReady && activeMarker && markerTooltipStyle ? (
+        <div className="annotated-world-map__tooltip" style={markerTooltipStyle}>
+          <strong className="annotated-world-map__tooltip-title">{activeMarker.name}</strong>
+          {activeMarker.description ? (
+            <p className="annotated-world-map__tooltip-desc">{activeMarker.description}</p>
           ) : null}
-          {tooltipMarker.imgUrl ? (
+          {activeMarker.imgUrl ? (
             <a
               className="annotated-world-map__tooltip-link"
-              href={tooltipMarker.imgUrl}
+              href={activeMarker.imgUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`查看照片：${tooltipMarker.name}（新窗口）`}
+              aria-label={`查看照片：${activeMarker.name}（新窗口）`}
             >
               查看照片
             </a>
